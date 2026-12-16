@@ -24,6 +24,24 @@ pub(crate) struct ComputePipeline {
 #[path = "../../vulkan/spv/kernels.rs"]
 mod kernels;
 
+/// The path tracer has the largest descriptor set. Use the same generated
+/// binding count as pipeline creation, excluding the acceleration structure
+/// only from storage-buffer limits.
+pub(super) fn check_pathtrace_limits(limits: &vk::PhysicalDeviceLimits) -> Result<(), String> {
+    let (_, count, rays) = kernels::lookup("kernel_pathtrace").ok_or("missing kernel_pathtrace")?;
+    let resources = count as u32;
+    let buffers = resources - u32::from(rays);
+    if limits.max_per_stage_descriptor_storage_buffers < buffers
+        || limits.max_descriptor_set_storage_buffers < buffers
+        || limits.max_per_stage_resources < resources
+    {
+        return Err(format!(
+            "path tracing requires {buffers} storage buffers and {resources} total resources in one compute stage"
+        ));
+    }
+    Ok(())
+}
+
 impl Device {
     pub(crate) fn new_compute_pipeline(
         &self,
@@ -335,6 +353,38 @@ impl Drop for CommandQueue {
     fn drop(&mut self) {
         unsafe {
             self.ctx.raw.destroy_command_pool(self.pool, None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pathtrace_checks_storage_buffers_and_total_resources_separately() {
+        let limits = vk::PhysicalDeviceLimits {
+            max_per_stage_descriptor_storage_buffers: 22,
+            max_descriptor_set_storage_buffers: 22,
+            max_per_stage_resources: 23,
+            ..Default::default()
+        };
+        check_pathtrace_limits(&limits).unwrap();
+        for insufficient in [
+            vk::PhysicalDeviceLimits {
+                max_per_stage_descriptor_storage_buffers: 21,
+                ..limits
+            },
+            vk::PhysicalDeviceLimits {
+                max_descriptor_set_storage_buffers: 21,
+                ..limits
+            },
+            vk::PhysicalDeviceLimits {
+                max_per_stage_resources: 22,
+                ..limits
+            },
+        ] {
+            assert!(check_pathtrace_limits(&insufficient).is_err());
         }
     }
 }

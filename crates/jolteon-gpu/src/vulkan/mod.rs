@@ -122,13 +122,7 @@ fn create_device(
     if props.api_version < vk::API_VERSION_1_2 {
         return Err("requires Vulkan 1.2".into());
     }
-    let limits = props.limits;
-    if limits.max_per_stage_descriptor_storage_buffers < 21
-        || limits.max_descriptor_set_storage_buffers < 21
-        || limits.max_per_stage_resources < 22
-    {
-        return Err("path tracing requires 21 storage buffers in one compute stage".into());
-    }
+    compute::check_pathtrace_limits(&props.limits)?;
     let family = unsafe { instance.get_physical_device_queue_family_properties(gpu) }
         .iter()
         .position(|q| q.queue_count > 0 && q.queue_flags.contains(vk::QueueFlags::COMPUTE))
